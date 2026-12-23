@@ -125,13 +125,17 @@ body {
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 8px;
   background: var(--panel);
   padding: 6px;
   border-radius: 14px;
   border: 1px solid var(--border);
   margin-bottom: 18px;
+}
+
+@media (max-width: 640px) {
+  .tabs { grid-template-columns: repeat(2, 1fr); }
 }
 
 .tab-btn {

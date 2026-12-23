@@ -396,6 +396,170 @@ export function replaceExtension(filename, newExt) {
   return `${base}.${cleanExt}`;
 }
 
+/**
+ * 计算标准 IEEE 802.3 CRC-32 校验值（用于 ZIP 文件封装）。
+ * @param {Uint8Array} bytes
+ * @returns {number} 无符号 32 位 CRC32
+ */
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+export function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * 零依赖标准 ZIP 打包器（Store 无压缩模式，适用于 PNG/JPG/WebP/GIF/PDF 等已压缩文件批量导出）。
+ * @param {Array<{name: string, data: Uint8Array}>} entries - 文件条目数组
+ * @returns {Uint8Array} 标准 ZIP 字节流
+ */
+export function buildZipArchive(entries) {
+  const encoder = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = encoder.encode(entry.name);
+    const data = entry.data instanceof Uint8Array ? entry.data : new Uint8Array(entry.data);
+    const crc = crc32(data);
+
+    // Local File Header (30 bytes + filename)
+    const localHeader = new ArrayBuffer(30 + nameBytes.length);
+    const lv = new DataView(localHeader);
+    lv.setUint32(0, 0x04034b50, true); // PK\x03\x04
+    lv.setUint16(4, 20, true); // version needed: 2.0
+    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+    lv.setUint16(8, 0, true); // compression: 0 = Store
+    lv.setUint16(10, 0, true); // mod time
+    lv.setUint16(12, 0, true); // mod date
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true); // extra length
+    new Uint8Array(localHeader, 30).set(nameBytes);
+
+    // Central Directory Header (46 bytes + filename)
+    const centralHeader = new ArrayBuffer(46 + nameBytes.length);
+    const cv = new DataView(centralHeader);
+    cv.setUint32(0, 0x02014b50, true); // PK\x01\x02
+    cv.setUint16(4, 20, true); // version made by
+    cv.setUint16(6, 20, true); // version needed
+    cv.setUint16(8, 0x0800, true); // UTF-8 flag
+    cv.setUint16(10, 0, true); // Store
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    new Uint8Array(centralHeader, 46).set(nameBytes);
+
+    localParts.push(new Uint8Array(localHeader), data);
+    centralParts.push(new Uint8Array(centralHeader));
+    offset += 30 + nameBytes.length + data.length;
+  }
+
+  const centralSize = centralParts.reduce((sum, p) => sum + p.length, 0);
+  const eocd = new ArrayBuffer(22);
+  const ev = new DataView(eocd);
+  ev.setUint32(0, 0x06054b50, true); // PK\x05\x06
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  const totalSize = offset + centralSize + 22;
+  const result = new Uint8Array(totalSize);
+  let pos = 0;
+  for (const part of localParts) {
+    result.set(part, pos);
+    pos += part.length;
+  }
+  for (const part of centralParts) {
+    result.set(part, pos);
+    pos += part.length;
+  }
+  result.set(new Uint8Array(eocd), pos);
+  return result;
+}
+
+/**
+ * 解析 PDF 页码提取表达式（1-based，如 "1-3, 5, 8-9"）为去重有序的 0-based 索引数组。
+ * @param {string} spec - 页码表达式
+ * @param {number} totalPages - PDF 总页数
+ * @returns {number[]} 0-based 页码索引数组
+ */
+export function parsePageRanges(spec, totalPages) {
+  if (!Number.isInteger(totalPages) || totalPages <= 0) {
+    throw new Error("无效的 PDF 总页数");
+  }
+  const cleaned = String(spec || "").trim();
+  if (!cleaned) {
+    return Array.from({ length: totalPages }, (_, i) => i);
+  }
+
+  const indices = [];
+  const seen = new Set();
+  const tokens = cleaned.split(/[,，\s]+/).filter(Boolean);
+
+  for (const token of tokens) {
+    if (token.includes("-")) {
+      const [rawStart, rawEnd] = token.split("-");
+      const start = Number(rawStart);
+      const end = Number(rawEnd);
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < 1) {
+        throw new Error(`无效页码区间：${token}`);
+      }
+      const lo = Math.min(start, end);
+      const hi = Math.min(totalPages, Math.max(start, end));
+      for (let p = lo; p <= hi; p++) {
+        if (!seen.has(p - 1)) {
+          seen.add(p - 1);
+          indices.push(p - 1);
+        }
+      }
+    } else {
+      const p = Number(token);
+      if (!Number.isInteger(p) || p < 1 || p > totalPages) {
+        throw new Error(`页码超出范围（1~${totalPages}）：${token}`);
+      }
+      if (!seen.has(p - 1)) {
+        seen.add(p - 1);
+        indices.push(p - 1);
+      }
+    }
+  }
+
+  if (indices.length === 0) {
+    throw new Error("未匹配到任何有效页码");
+  }
+  return indices;
+}
+
 function writeAscii(view, offset, str) {
   for (let i = 0; i < str.length; i++) {
     view.setUint8(offset + i, str.charCodeAt(i));

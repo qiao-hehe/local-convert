@@ -3,8 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LocalConvert — 100% 本地隐私安全的文件格式转换站</title>
-  <meta name="description" content="纯浏览器本地运行的图片、音视频、JSON/CSV/Base64 格式转换工具，文件永不上传服务器。" />
+  <title>LocalConvert — 100% 本地隐私安全的文件格式转换工作台</title>
+  <meta name="description" content="纯浏览器本地运行的图片、PDF、音视频（含 FFmpeg.wasm）与开发者数据格式转换工作台，文件永不上传服务器，支持 PWA 离线安装。" />
+  <meta name="theme-color" content="#090e1a" />
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
+  <link rel="manifest" href="manifest.webmanifest" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -14,37 +17,40 @@
         <div class="logo">LC</div>
         <div>
           <h1>LocalConvert</h1>
-          <p>纯浏览器本地极速转换 · 文件绝不上传服务器</p>
+          <p data-i18n="brandSub">纯浏览器本地极速工作台 · 文件绝不上传服务器</p>
         </div>
       </div>
       <div class="topbar-actions">
-        <span class="pill">● 100% 本地离线处理</span>
+        <span class="pill" data-i18n="pillLocal">● 100% 本地离线处理</span>
+        <button class="icon-btn" id="btnInstallPwa" style="display:none;" data-i18n="btnInstallPwa">安装到桌面</button>
+        <button class="icon-btn" id="btnLang">EN</button>
         <button class="icon-btn" id="btnTheme">浅色模式</button>
         <a class="icon-btn" href="https://github.com/qiao-hehe/local-convert" target="_blank" rel="noopener">GitHub</a>
       </div>
     </header>
 
     <nav class="tabs">
-      <button class="tab-btn active" data-tab="image">图片批量转换</button>
-      <button class="tab-btn" data-tab="media">音视频工具</button>
-      <button class="tab-btn" data-tab="dev">JSON / CSV / Base64</button>
+      <button class="tab-btn active" data-tab="image" data-i18n="tabImage">图片工具箱</button>
+      <button class="tab-btn" data-tab="pdf" data-i18n="tabPdf">PDF 工具箱</button>
+      <button class="tab-btn" data-tab="media" data-i18n="tabMedia">音视频 &amp; FFmpeg</button>
+      <button class="tab-btn" data-tab="dev" data-i18n="tabDev">JSON / CSV / Base64</button>
     </nav>
 
-    <!-- 1. 图片批量转换 -->
+    <!-- 1. 图片工具箱 -->
     <section class="view active" id="view-image">
       <div class="card">
-        <h2 class="card-title">图片格式转换 &amp; 压缩（自动清除 EXIF 隐私）</h2>
-        <p class="card-sub">支持 PNG / JPG / WebP / GIF / ICO 图标互转，支持多图批量拖拽或直接按 <code>Ctrl+V</code> 粘贴剪贴板截图。</p>
+        <h2 class="card-title" data-i18n="imgTitle">图片批量转换 · 压缩 · 水印 · 拼长图</h2>
+        <p class="card-sub" data-i18n="imgSub">支持 PNG / JPG / WebP / GIF / ICO 互转，支持多图拖拽、Ctrl+V 粘贴、文字水印、多图拼长图与一键打包 ZIP。</p>
 
         <div class="dropzone" id="imgDropzone">
-          <strong>点击选择图片，或直接拖拽多张图片到这里</strong>
-          <span>支持 PNG、JPG、WebP、GIF、BMP、SVG 等浏览器原生格式</span>
+          <strong data-i18n="imgDropStrong">点击选择图片，或直接拖拽多张图片到这里</strong>
+          <span data-i18n="imgDropSpan">支持 PNG、JPG、WebP、GIF、BMP、SVG（自动清除 EXIF 隐私）</span>
           <input type="file" id="imgInput" accept="image/*" multiple hidden />
         </div>
 
         <div class="controls">
           <label class="field">
-            目标格式
+            <span data-i18n="lblTargetFmt">目标格式</span>
             <select id="imgFormat">
               <option value="webp">WebP（体积最小，推荐）</option>
               <option value="png">PNG（无损透明）</option>
@@ -54,33 +60,81 @@
             </select>
           </label>
           <label class="field">
-            压缩画质：<span id="imgQualityVal">88%</span>
+            <span><span data-i18n="lblQuality">压缩画质：</span><span id="imgQualityVal">88%</span></span>
             <input type="range" id="imgQuality" min="0.1" max="1" step="0.02" value="0.88" />
           </label>
           <label class="field">
-            最大宽度（像素，0 为原尺寸）
+            <span data-i18n="lblMaxWidth">最大宽度（px，0 为原尺寸）</span>
             <input type="number" id="imgMaxWidth" min="0" step="10" value="0" placeholder="0 = 保持原尺寸" />
+          </label>
+          <label class="field">
+            <span data-i18n="lblWatermark">文字水印（留空不加）</span>
+            <input type="text" id="imgWatermark" placeholder="例如：© LocalConvert" />
           </label>
         </div>
 
         <div class="btn-row">
-          <button class="btn" id="btnConvertImgs" disabled>开始批量转换</button>
-          <button class="btn danger" id="btnClearImgs">清空列表</button>
+          <button class="btn" id="btnConvertImgs" disabled data-i18n="btnConvertImgs">开始批量转换</button>
+          <button class="btn secondary" id="btnZipAll" disabled data-i18n="btnZipAll">一键打包下载 ZIP</button>
+          <button class="btn secondary" id="btnStitchLong" disabled data-i18n="btnStitchLong">多图纵向拼长图</button>
+          <button class="btn danger" id="btnClearImgs" data-i18n="btnClearImgs">清空列表</button>
         </div>
 
         <div class="file-list" id="imgList"></div>
       </div>
     </section>
 
-    <!-- 2. 音视频工具 -->
+    <!-- 2. PDF 本地工具箱 -->
+    <section class="view" id="view-pdf">
+      <div class="card">
+        <h2 class="card-title" data-i18n="pdfTitle">PDF 本地工具箱（零上传，免付费）</h2>
+        <p class="card-sub" data-i18n="pdfSub">支持多图转 PDF、多份 PDF 合并、按页码拆分提取、以及 PDF 渲染导出高清长图。</p>
+
+        <h3 style="margin:8px 0;font-size:14px;" data-i18n="pdfImgTitle">1. 图片批量转 PDF</h3>
+        <div class="dropzone" id="pdfImgDropzone">
+          <strong data-i18n="pdfImgDrop">点击或拖入多张图片，按顺序生成一份 PDF</strong>
+          <span id="pdfImgCount">未选择图片</span>
+          <input type="file" id="pdfImgInput" accept="image/*" multiple hidden />
+        </div>
+        <div class="btn-row">
+          <button class="btn" id="btnImgToPdf" disabled data-i18n="btnImgToPdf">生成并下载 PDF</button>
+        </div>
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:20px 0;" />
+
+        <h3 style="margin:8px 0;font-size:14px;" data-i18n="pdfOpsTitle">2. PDF 合并 / 拆分 / 转长图</h3>
+        <div class="dropzone" id="pdfFileDropzone">
+          <strong data-i18n="pdfOpsDrop">点击或拖入 1 份或多份 PDF 文件</strong>
+          <span id="pdfFileCount">未选择 PDF</span>
+          <input type="file" id="pdfFileInput" accept="application/pdf,.pdf" multiple hidden />
+        </div>
+
+        <div class="controls">
+          <label class="field">
+            <span data-i18n="lblPageRange">拆分提取页码（如 1-3, 5；留空提取全部）</span>
+            <input type="text" id="pdfPageRange" placeholder="例如：1-3, 5, 8-10" />
+          </label>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn" id="btnPdfMerge" disabled data-i18n="btnPdfMerge">合并为单个 PDF</button>
+          <button class="btn secondary" id="btnPdfSplit" disabled data-i18n="btnPdfSplit">按页码拆分导出</button>
+          <button class="btn secondary" id="btnPdfToLongImg" disabled data-i18n="btnPdfToLongImg">导出为高清长图 (PNG)</button>
+        </div>
+
+        <div class="status-log" id="pdfStatus">就绪（PDF 引擎按需加载，所有文档均在本地处理）。</div>
+      </div>
+    </section>
+
+    <!-- 3. 音视频 & FFmpeg -->
     <section class="view" id="view-media">
       <div class="card">
-        <h2 class="card-title">音视频本地提取与转换</h2>
-        <p class="card-sub">基于浏览器原生引擎：支持<strong>视频一键转动态 GIF</strong>、视频/音频提取无损 WAV、高清抽帧截图、视频转 WebM。</p>
+        <h2 class="card-title" data-i18n="mediaTitle">音视频本地处理 &amp; FFmpeg.wasm 专业转码</h2>
+        <p class="card-sub" data-i18n="mediaSub">内置极速原生引擎（视频转动态 GIF / 提取 WAV / 抽帧），并支持按需加载单线程 FFmpeg.wasm 实现本地 MP4 压缩、转 MP3、去声与裁剪。</p>
 
         <div class="dropzone" id="mediaDropzone">
-          <strong>点击或拖拽视频 / 音频文件到这里</strong>
-          <span>支持 MP4、WebM、MOV、MP3、M4A、OGG、FLAC、WAV 等</span>
+          <strong data-i18n="mediaDropStrong">点击或拖拽视频 / 音频文件到这里</strong>
+          <span data-i18n="mediaDropSpan">支持 MP4、WebM、MOV、MKV、MP3、M4A、OGG、FLAC、WAV</span>
           <input type="file" id="mediaInput" accept="video/*,audio/*" hidden />
         </div>
 
@@ -88,12 +142,12 @@
 
         <div class="controls">
           <label class="field">
-            GIF 开始时间（秒）
+            开始时间（秒，用于 GIF / 裁剪）
             <input type="number" id="gifStartSec" min="0" step="0.5" value="0" />
           </label>
           <label class="field">
-            GIF 截取时长（秒）
-            <input type="number" id="gifDurationSec" min="0.5" max="20" step="0.5" value="5" />
+            截取时长（秒，用于 GIF / 裁剪）
+            <input type="number" id="gifDurationSec" min="0.5" max="60" step="0.5" value="5" />
           </label>
           <label class="field">
             GIF 帧率（FPS）
@@ -115,29 +169,38 @@
         </div>
 
         <div class="btn-row">
-          <button class="btn" id="btnVideoToGif" disabled>视频转为动态 GIF</button>
-          <button class="btn secondary" id="btnExtractWav" disabled>提取 / 转为无损 WAV 音频</button>
-          <button class="btn secondary" id="btnCaptureFrame" disabled>截取当前视频帧（PNG）</button>
-          <button class="btn secondary" id="btnToWebm" disabled>实时转码为 WebM 视频</button>
+          <button class="btn" id="btnVideoToGif" disabled data-i18n="btnVideoToGif">视频转为动态 GIF</button>
+          <button class="btn secondary" id="btnExtractWav" disabled data-i18n="btnExtractWav">提取无损 WAV</button>
+          <button class="btn secondary" id="btnCaptureFrame" disabled data-i18n="btnCaptureFrame">截取当前帧 (PNG)</button>
+          <button class="btn secondary" id="btnToWebm" disabled data-i18n="btnToWebm">原生转 WebM</button>
+        </div>
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:18px 0 12px;" />
+        <p class="card-sub" style="margin-bottom:8px;" data-i18n="ffTitle">FFmpeg.wasm 专业本地转码（首次点击按需加载 ~30MB 引擎）</p>
+        <div class="btn-row" style="margin-top:0;">
+          <button class="btn secondary" id="btnFfMp4" disabled data-i18n="btnFfMp4">压缩为 H.264 MP4</button>
+          <button class="btn secondary" id="btnFfMp3" disabled data-i18n="btnFfMp3">提取 / 转为 MP3</button>
+          <button class="btn secondary" id="btnFfMute" disabled data-i18n="btnFfMute">视频一键去声</button>
+          <button class="btn secondary" id="btnFfTrim" disabled data-i18n="btnFfTrim">按区间精准裁剪</button>
         </div>
 
         <div class="status-log" id="mediaStatus">等待载入媒体文件...</div>
       </div>
     </section>
 
-    <!-- 3. 开发者数据格式转换 -->
+    <!-- 4. 开发者数据格式转换 -->
     <section class="view" id="view-dev">
       <div class="card">
-        <h2 class="card-title">结构化数据 &amp; 编码互转</h2>
-        <p class="card-sub">纯本地完成 JSON ⇄ CSV 互转及 UTF-8 ⇄ Base64 编解码，敏感数据不外泄。</p>
+        <h2 class="card-title" data-i18n="devTitle">结构化数据 &amp; 编码互转</h2>
+        <p class="card-sub" data-i18n="devSub">纯本地完成 JSON ⇄ CSV 互转及 UTF-8 ⇄ Base64 编解码，敏感数据不外泄。</p>
 
         <div class="split-grid">
           <label class="field">
-            输入内容
+            <span data-i18n="lblDevIn">输入内容</span>
             <textarea id="devInput" rows="10" placeholder='例如：[{"name":"Alice","score":98},{"name":"Bob","score":92}]'></textarea>
           </label>
           <label class="field">
-            转换结果
+            <span data-i18n="lblDevOut">转换结果</span>
             <textarea id="devOutput" rows="10" readonly placeholder="转换结果将显示在这里..."></textarea>
           </label>
         </div>
@@ -155,7 +218,7 @@
     </section>
 
     <footer>
-      Open Source under MIT License · Powered by GitHub Pages ·
+      Open Source under MIT License · Powered by GitHub Pages · PWA Offline Ready ·
       <a href="https://github.com/qiao-hehe/local-convert" target="_blank" rel="noopener">qiao-hehe/local-convert</a>
     </footer>
   </div>

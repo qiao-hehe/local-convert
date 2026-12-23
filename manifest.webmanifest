@@ -1,0 +1,17 @@
+{
+  "name": "LocalConvert — 本地隐私文件转换工作台",
+  "short_name": "LocalConvert",
+  "description": "100% 本地浏览器运行的图片、PDF、音视频与开发者数据格式转换站，零上传、零广告。",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#090e1a",
+  "theme_color": "#090e1a",
+  "icons": [
+    {
+      "src": "assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

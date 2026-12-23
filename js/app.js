@@ -1,12 +1,15 @@
 /**
- * LocalConvert 主交互逻辑：
- * - 图片批量转换（PNG/JPG/WebP/BMP/ICO），支持剪贴板粘贴、缩放与画质调节
- * - 音视频本地处理（视频/音频提取无损 WAV、视频抽帧导出图片、视频转 WebM）
- * - 开发者格式转换（JSON <-> CSV、Base64 编解码、SVG 转高清 PNG）
+ * LocalConvert v1.0 旗舰版主交互逻辑：
+ * 1. 图片工具箱：批量转换（PNG/JPG/WebP/GIF/ICO）、文字水印、多图拼长图、一键打包 ZIP
+ * 2. PDF 工具箱：图片转 PDF、PDF 合并、按页码拆分提取、PDF 导出高清长图
+ * 3. 音视频工具：视频转动态 GIF、提取无损 WAV、抽帧、转 WebM + 单线程 FFmpeg.wasm（MP4 压缩/MP3/去声/裁剪）
+ * 4. 开发者数据：JSON <-> CSV、Base64 编解码
+ * 5. 全局体验：中英双语切换、深浅色主题、PWA 离线安装
  */
 
 import {
   buildIcoFromPng,
+  buildZipArchive,
   csvToJson,
   encodeAnimatedGif,
   encodeGifFromRgba,
@@ -15,20 +18,59 @@ import {
   jsonToCsv,
   replaceExtension,
 } from "./codecs.js";
+import { runFfmpegTask } from "./ffmpeg-tools.js";
+import { applyLanguage } from "./i18n.js";
+import { imagesToPdf, mergePdfs, pdfToLongPng, splitPdf } from "./pdf-tools.js";
 
-// ==================== 主题与 Tab 切换 ====================
+// ==================== 主题、双语与 PWA ====================
 
 const themeBtn = document.getElementById("btnTheme");
+const langBtn = document.getElementById("btnLang");
+const pwaBtn = document.getElementById("btnInstallPwa");
+
+let currentLang = applyLanguage(localStorage.getItem("lc_lang") || "zh");
+langBtn.textContent = currentLang === "zh" ? "EN" : "中文";
+
 function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
   localStorage.setItem("lc_theme", theme);
-  themeBtn.textContent = theme === "light" ? "深色模式" : "浅色模式";
+  themeBtn.textContent =
+    currentLang === "en"
+      ? theme === "light" ? "Dark" : "Light"
+      : theme === "light" ? "深色模式" : "浅色模式";
 }
 applyTheme(localStorage.getItem("lc_theme") || "dark");
+
 themeBtn.addEventListener("click", () => {
   const cur = document.documentElement.getAttribute("data-theme");
   applyTheme(cur === "light" ? "dark" : "light");
 });
+
+langBtn.addEventListener("click", () => {
+  currentLang = applyLanguage(currentLang === "zh" ? "en" : "zh");
+  langBtn.textContent = currentLang === "zh" ? "EN" : "中文";
+  applyTheme(document.documentElement.getAttribute("data-theme"));
+});
+
+let deferredPwaPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredPwaPrompt = e;
+  pwaBtn.style.display = "inline-block";
+});
+pwaBtn.addEventListener("click", async () => {
+  if (!deferredPwaPrompt) return;
+  deferredPwaPrompt.prompt();
+  await deferredPwaPrompt.userChoice;
+  deferredPwaPrompt = null;
+  pwaBtn.style.display = "none";
+});
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
 
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -50,7 +92,7 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-// ==================== 1. 图片批量转换 ====================
+// ==================== 1. 图片工具箱（转换 / 水印 / 拼长图 / ZIP） ====================
 
 const imgState = { items: [] };
 const imgDrop = document.getElementById("imgDropzone");
@@ -60,7 +102,10 @@ const imgFormat = document.getElementById("imgFormat");
 const imgQuality = document.getElementById("imgQuality");
 const imgQualityVal = document.getElementById("imgQualityVal");
 const imgMaxWidth = document.getElementById("imgMaxWidth");
+const imgWatermark = document.getElementById("imgWatermark");
 const btnConvertImgs = document.getElementById("btnConvertImgs");
+const btnZipAll = document.getElementById("btnZipAll");
+const btnStitchLong = document.getElementById("btnStitchLong");
 const btnClearImgs = document.getElementById("btnClearImgs");
 
 imgQuality.addEventListener("input", () => {
@@ -84,7 +129,12 @@ function addImageFiles(fileList) {
 
 function renderImageList() {
   imgList.innerHTML = "";
-  btnConvertImgs.disabled = imgState.items.length === 0;
+  const hasItems = imgState.items.length > 0;
+  const convertedCount = imgState.items.filter((x) => x.outputBlob).length;
+  btnConvertImgs.disabled = !hasItems;
+  btnZipAll.disabled = convertedCount === 0;
+  btnStitchLong.disabled = imgState.items.length < 2;
+
   for (const item of imgState.items) {
     const row = document.createElement("div");
     row.className = "file-item";
@@ -121,7 +171,23 @@ function renderImageList() {
   }
 }
 
-async function convertSingleImage(file, targetFmt, quality, maxWidth) {
+function drawWatermark(ctx, w, h, text) {
+  if (!text) return;
+  const fontSize = Math.max(14, Math.round(Math.min(w, h) * 0.042));
+  ctx.save();
+  ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.35)";
+  ctx.lineWidth = Math.max(1, Math.round(fontSize * 0.08));
+  ctx.textAlign = "right";
+  ctx.textBaseline = "bottom";
+  const pad = Math.round(fontSize * 0.7);
+  ctx.strokeText(text, w - pad, h - pad);
+  ctx.fillText(text, w - pad, h - pad);
+  ctx.restore();
+}
+
+async function convertSingleImage(file, targetFmt, quality, maxWidth, watermarkText) {
   const bitmap = await createImageBitmap(file);
   let w = bitmap.width;
   let h = bitmap.height;
@@ -146,6 +212,8 @@ async function convertSingleImage(file, targetFmt, quality, maxWidth) {
   }
   ctx.drawImage(bitmap, 0, 0, w, h);
   bitmap.close();
+
+  drawWatermark(ctx, w, h, watermarkText);
 
   if (targetFmt === "ico") {
     const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
@@ -175,13 +243,14 @@ btnConvertImgs.addEventListener("click", async () => {
   const ext = fmt === "jpeg" ? "jpg" : fmt;
   const quality = Number(imgQuality.value);
   const maxW = Number(imgMaxWidth.value) || 0;
+  const wm = imgWatermark.value.trim();
 
   btnConvertImgs.disabled = true;
   for (const item of imgState.items) {
     item.status = "转换中...";
     renderImageList();
     try {
-      item.outputBlob = await convertSingleImage(item.file, fmt, quality, maxW);
+      item.outputBlob = await convertSingleImage(item.file, fmt, quality, maxW, wm);
       item.outputName = replaceExtension(item.file.name, ext);
       item.status = "已完成";
     } catch (err) {
@@ -190,6 +259,65 @@ btnConvertImgs.addEventListener("click", async () => {
     renderImageList();
   }
   btnConvertImgs.disabled = false;
+});
+
+btnZipAll.addEventListener("click", async () => {
+  const ready = imgState.items.filter((x) => x.outputBlob);
+  if (ready.length === 0) return;
+
+  const nameCounts = new Map();
+  const entries = [];
+  for (const item of ready) {
+    let name = item.outputName;
+    const c = nameCounts.get(name) || 0;
+    nameCounts.set(name, c + 1);
+    if (c > 0) {
+      const dot = name.lastIndexOf(".");
+      name = dot > 0 ? `${name.slice(0, dot)}_${c}${name.slice(dot)}` : `${name}_${c}`;
+    }
+    entries.push({
+      name,
+      data: new Uint8Array(await item.outputBlob.arrayBuffer()),
+    });
+  }
+
+  const zipBytes = buildZipArchive(entries);
+  downloadBlob(new Blob([zipBytes], { type: "application/zip" }), `local-convert_${entries.length}files.zip`);
+});
+
+btnStitchLong.addEventListener("click", async () => {
+  if (imgState.items.length < 2) return;
+  btnStitchLong.disabled = true;
+  try {
+    const bitmaps = await Promise.all(imgState.items.map((x) => createImageBitmap(x.file)));
+    const targetW = Number(imgMaxWidth.value) || Math.max(...bitmaps.map((b) => b.width));
+    const scaled = bitmaps.map((b) => ({
+      b,
+      w: targetW,
+      h: Math.round((b.height * targetW) / b.width),
+    }));
+    const totalH = scaled.reduce((sum, s) => sum + s.h, 0);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = totalH;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, targetW, totalH);
+
+    let y = 0;
+    for (const s of scaled) {
+      ctx.drawImage(s.b, 0, y, s.w, s.h);
+      s.b.close();
+      y += s.h;
+    }
+    drawWatermark(ctx, targetW, totalH, imgWatermark.value.trim());
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    downloadBlob(blob, `stitched_long_${scaled.length}imgs.png`);
+  } finally {
+    btnStitchLong.disabled = imgState.items.length < 2;
+  }
 });
 
 btnClearImgs.addEventListener("click", () => {
@@ -218,7 +346,135 @@ window.addEventListener("paste", (e) => {
   if (files && files.length > 0) addImageFiles(files);
 });
 
-// ==================== 2. 音视频本地处理 ====================
+// ==================== 2. PDF 本地工具箱 ====================
+
+let pdfImageFiles = [];
+let pdfDocFiles = [];
+
+const pdfImgDrop = document.getElementById("pdfImgDropzone");
+const pdfImgInput = document.getElementById("pdfImgInput");
+const pdfImgCount = document.getElementById("pdfImgCount");
+const btnImgToPdf = document.getElementById("btnImgToPdf");
+
+const pdfFileDrop = document.getElementById("pdfFileDropzone");
+const pdfFileInput = document.getElementById("pdfFileInput");
+const pdfFileCount = document.getElementById("pdfFileCount");
+const pdfPageRange = document.getElementById("pdfPageRange");
+const btnPdfMerge = document.getElementById("btnPdfMerge");
+const btnPdfSplit = document.getElementById("btnPdfSplit");
+const btnPdfToLongImg = document.getElementById("btnPdfToLongImg");
+const pdfStatus = document.getElementById("pdfStatus");
+
+function setPdfImages(files) {
+  pdfImageFiles = Array.from(files).filter((f) => f.type.startsWith("image/"));
+  pdfImgCount.textContent = pdfImageFiles.length
+    ? `已选 ${pdfImageFiles.length} 张图片：${pdfImageFiles.map((f) => f.name).slice(0, 3).join(", ")}${pdfImageFiles.length > 3 ? "..." : ""}`
+    : "未选择图片";
+  btnImgToPdf.disabled = pdfImageFiles.length === 0;
+}
+
+function setPdfDocs(files) {
+  pdfDocFiles = Array.from(files).filter((f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"));
+  pdfFileCount.textContent = pdfDocFiles.length
+    ? `已选 ${pdfDocFiles.length} 份 PDF：${pdfDocFiles.map((f) => f.name).join(" + ")}`
+    : "未选择 PDF";
+  btnPdfMerge.disabled = pdfDocFiles.length < 2;
+  btnPdfSplit.disabled = pdfDocFiles.length === 0;
+  btnPdfToLongImg.disabled = pdfDocFiles.length === 0;
+}
+
+pdfImgDrop.addEventListener("click", () => pdfImgInput.click());
+pdfImgInput.addEventListener("change", (e) => setPdfImages(e.target.files));
+pdfImgDrop.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  pdfImgDrop.classList.add("dragover");
+});
+pdfImgDrop.addEventListener("dragleave", () => pdfImgDrop.classList.remove("dragover"));
+pdfImgDrop.addEventListener("drop", (e) => {
+  e.preventDefault();
+  pdfImgDrop.classList.remove("dragover");
+  setPdfImages(e.dataTransfer.files);
+});
+
+pdfFileDrop.addEventListener("click", () => pdfFileInput.click());
+pdfFileInput.addEventListener("change", (e) => setPdfDocs(e.target.files));
+pdfFileDrop.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  pdfFileDrop.classList.add("dragover");
+});
+pdfFileDrop.addEventListener("dragleave", () => pdfFileDrop.classList.remove("dragover"));
+pdfFileDrop.addEventListener("drop", (e) => {
+  e.preventDefault();
+  pdfFileDrop.classList.remove("dragover");
+  setPdfDocs(e.dataTransfer.files);
+});
+
+btnImgToPdf.addEventListener("click", async () => {
+  if (pdfImageFiles.length === 0) return;
+  btnImgToPdf.disabled = true;
+  pdfStatus.textContent = "正在本地将图片合成为 PDF...";
+  try {
+    const blob = await imagesToPdf(pdfImageFiles);
+    downloadBlob(blob, `images_${pdfImageFiles.length}pages.pdf`);
+    pdfStatus.textContent = `生成完成：共 ${pdfImageFiles.length} 页 (${formatBytes(blob.size)})。`;
+  } catch (err) {
+    pdfStatus.textContent = `生成失败：${err.message}`;
+  } finally {
+    btnImgToPdf.disabled = false;
+  }
+});
+
+btnPdfMerge.addEventListener("click", async () => {
+  if (pdfDocFiles.length < 2) return;
+  btnPdfMerge.disabled = true;
+  pdfStatus.textContent = "正在本地合并 PDF...";
+  try {
+    const blob = await mergePdfs(pdfDocFiles);
+    downloadBlob(blob, `merged_${pdfDocFiles.length}files.pdf`);
+    pdfStatus.textContent = `合并完成：${pdfDocFiles.length} 份 PDF (${formatBytes(blob.size)})。`;
+  } catch (err) {
+    pdfStatus.textContent = `合并失败：${err.message}`;
+  } finally {
+    btnPdfMerge.disabled = false;
+  }
+});
+
+btnPdfSplit.addEventListener("click", async () => {
+  if (pdfDocFiles.length === 0) return;
+  btnPdfSplit.disabled = true;
+  pdfStatus.textContent = "正在按页码本地拆分 PDF...";
+  try {
+    const { blob, count } = await splitPdf(pdfDocFiles[0], pdfPageRange.value);
+    const outName = replaceExtension(pdfDocFiles[0].name, `extracted_${count}p.pdf`);
+    downloadBlob(blob, outName);
+    pdfStatus.textContent = `拆分完成：已提取 ${count} 页 (${formatBytes(blob.size)})。`;
+  } catch (err) {
+    pdfStatus.textContent = `拆分失败：${err.message}`;
+  } finally {
+    btnPdfSplit.disabled = false;
+  }
+});
+
+btnPdfToLongImg.addEventListener("click", async () => {
+  if (pdfDocFiles.length === 0) return;
+  btnPdfToLongImg.disabled = true;
+  try {
+    const { blob, width, height, count } = await pdfToLongPng(
+      pdfDocFiles[0],
+      pdfPageRange.value,
+      (msg) => (pdfStatus.textContent = msg)
+    );
+    const outName = replaceExtension(pdfDocFiles[0].name, "long.png");
+    downloadBlob(blob, outName);
+    pdfStatus.textContent = `导出长图完成：${count} 页，分辨率 ${width}×${height} (${formatBytes(blob.size)})。`;
+  } catch (err) {
+    pdfStatus.textContent = `导出失败：${err.message}`;
+  } finally {
+    btnPdfToLongImg.disabled = false;
+  }
+});
+
+// ==================== 3. 音视频 & FFmpeg.wasm ====================
 
 let currentMediaFile = null;
 let currentMediaUrl = null;
@@ -230,10 +486,25 @@ const btnVideoToGif = document.getElementById("btnVideoToGif");
 const btnExtractWav = document.getElementById("btnExtractWav");
 const btnCaptureFrame = document.getElementById("btnCaptureFrame");
 const btnToWebm = document.getElementById("btnToWebm");
+const btnFfMp4 = document.getElementById("btnFfMp4");
+const btnFfMp3 = document.getElementById("btnFfMp3");
+const btnFfMute = document.getElementById("btnFfMute");
+const btnFfTrim = document.getElementById("btnFfTrim");
 const gifStartSec = document.getElementById("gifStartSec");
 const gifDurationSec = document.getElementById("gifDurationSec");
 const gifFps = document.getElementById("gifFps");
 const gifWidth = document.getElementById("gifWidth");
+
+function setMediaButtonsEnabled(isVideo, enabled) {
+  btnVideoToGif.disabled = !enabled || !isVideo;
+  btnExtractWav.disabled = !enabled;
+  btnCaptureFrame.disabled = !enabled || !isVideo;
+  btnToWebm.disabled = !enabled || !isVideo;
+  btnFfMp4.disabled = !enabled || !isVideo;
+  btnFfMp3.disabled = !enabled;
+  btnFfMute.disabled = !enabled || !isVideo;
+  btnFfTrim.disabled = !enabled || !isVideo;
+}
 
 function loadMediaFile(file) {
   if (!file) return;
@@ -241,13 +512,10 @@ function loadMediaFile(file) {
   currentMediaFile = file;
   currentMediaUrl = URL.createObjectURL(file);
 
-  const isVideo = file.type.startsWith("video/");
+  const isVideo = file.type.startsWith("video/") || /\.(mp4|webm|mov|mkv|m4v)$/i.test(file.name);
   videoPreview.src = currentMediaUrl;
   videoPreview.style.display = "block";
-  btnVideoToGif.disabled = !isVideo;
-  btnExtractWav.disabled = false;
-  btnCaptureFrame.disabled = !isVideo;
-  btnToWebm.disabled = !isVideo;
+  setMediaButtonsEnabled(isVideo, true);
   mediaStatus.textContent = `已加载：${file.name} (${formatBytes(file.size)})`;
 }
 
@@ -270,6 +538,19 @@ function seekVideoTo(video, timeSec) {
     video.currentTime = timeSec;
   });
 }
+
+mediaDrop.addEventListener("click", () => mediaInput.click());
+mediaInput.addEventListener("change", (e) => loadMediaFile(e.target.files[0]));
+mediaDrop.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  mediaDrop.classList.add("dragover");
+});
+mediaDrop.addEventListener("dragleave", () => mediaDrop.classList.remove("dragover"));
+mediaDrop.addEventListener("drop", (e) => {
+  e.preventDefault();
+  mediaDrop.classList.remove("dragover");
+  loadMediaFile(e.dataTransfer.files[0]);
+});
 
 btnVideoToGif.addEventListener("click", async () => {
   if (!currentMediaFile || !videoPreview.videoWidth || !videoPreview.duration) {
@@ -311,25 +592,12 @@ btnVideoToGif.addEventListener("click", async () => {
     const blob = new Blob([gifBytes], { type: "image/gif" });
     const outName = replaceExtension(currentMediaFile.name, "gif");
     downloadBlob(blob, outName);
-    mediaStatus.textContent = `动态 GIF 导出成功：${outName} (${formatBytes(blob.size)}，${frames.length} 帧，${targetW}x${targetH})`;
+    mediaStatus.textContent = `动态 GIF 导出成功：${outName} (${formatBytes(blob.size)}，${frames.length} 帧)`;
   } catch (err) {
     mediaStatus.textContent = `转换失败：${err.message}`;
   } finally {
     btnVideoToGif.disabled = false;
   }
-});
-
-mediaDrop.addEventListener("click", () => mediaInput.click());
-mediaInput.addEventListener("change", (e) => loadMediaFile(e.target.files[0]));
-mediaDrop.addEventListener("dragover", (e) => {
-  e.preventDefault();
-  mediaDrop.classList.add("dragover");
-});
-mediaDrop.addEventListener("dragleave", () => mediaDrop.classList.remove("dragover"));
-mediaDrop.addEventListener("drop", (e) => {
-  e.preventDefault();
-  mediaDrop.classList.remove("dragover");
-  loadMediaFile(e.dataTransfer.files[0]);
 });
 
 btnExtractWav.addEventListener("click", async () => {
@@ -350,9 +618,9 @@ btnExtractWav.addEventListener("click", async () => {
     const outName = replaceExtension(currentMediaFile.name, "wav");
     const blob = new Blob([wavBytes], { type: "audio/wav" });
     downloadBlob(blob, outName);
-    mediaStatus.textContent = `提取成功：${outName} (${formatBytes(blob.size)}，${audioBuf.sampleRate}Hz，${audioBuf.numberOfChannels} 声道)`;
+    mediaStatus.textContent = `提取成功：${outName} (${formatBytes(blob.size)})`;
   } catch (err) {
-    mediaStatus.textContent = `提取失败：${err.message}（请确认文件包含受浏览器支持的音轨）`;
+    mediaStatus.textContent = `提取失败：${err.message}`;
   }
 });
 
@@ -380,7 +648,7 @@ btnToWebm.addEventListener("click", async () => {
     ? "video/webm;codecs=vp9,opus"
     : "video/webm";
 
-  mediaStatus.textContent = "正在实时转码为 WebM（请保持页面打开直至视频播完）...";
+  mediaStatus.textContent = "正在实时转码为 WebM（请保持页面打开直至播完）...";
   btnToWebm.disabled = true;
 
   try {
@@ -392,11 +660,7 @@ btnToWebm.addEventListener("click", async () => {
     recorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) chunks.push(e.data);
     };
-
-    const done = new Promise((resolve) => {
-      recorder.onstop = resolve;
-    });
-
+    const done = new Promise((resolve) => (recorder.onstop = resolve));
     recorder.start();
     await videoPreview.play();
     videoPreview.onended = () => {
@@ -415,7 +679,67 @@ btnToWebm.addEventListener("click", async () => {
   }
 });
 
-// ==================== 3. 开发者数据格式转换 ====================
+async function handleFfmpegAction(argsBuilder, outExt, outMime, suffix) {
+  if (!currentMediaFile) return;
+  const isVideo = currentMediaFile.type.startsWith("video/") || /\.(mp4|webm|mov|mkv|m4v)$/i.test(currentMediaFile.name);
+  setMediaButtonsEnabled(isVideo, false);
+  try {
+    const blob = await runFfmpegTask(
+      currentMediaFile,
+      argsBuilder,
+      outExt,
+      outMime,
+      (msg) => (mediaStatus.textContent = msg)
+    );
+    const outName = replaceExtension(currentMediaFile.name, suffix ? `${suffix}.${outExt}` : outExt);
+    downloadBlob(blob, outName);
+    mediaStatus.textContent = `FFmpeg 完成：${outName} (${formatBytes(currentMediaFile.size)} → ${formatBytes(blob.size)})`;
+  } catch (err) {
+    mediaStatus.textContent = `FFmpeg 转码失败：${err.message}`;
+  } finally {
+    setMediaButtonsEnabled(isVideo, true);
+  }
+}
+
+btnFfMp4.addEventListener("click", () =>
+  handleFfmpegAction(
+    (i, o) => ["-i", i, "-c:v", "libx264", "-crf", "28", "-preset", "veryfast", "-c:a", "aac", "-b:a", "128k", o],
+    "mp4",
+    "video/mp4",
+    "compressed"
+  )
+);
+
+btnFfMp3.addEventListener("click", () =>
+  handleFfmpegAction(
+    (i, o) => ["-i", i, "-vn", "-acodec", "libmp3lame", "-b:a", "192k", o],
+    "mp3",
+    "audio/mpeg",
+    ""
+  )
+);
+
+btnFfMute.addEventListener("click", () =>
+  handleFfmpegAction(
+    (i, o) => ["-i", i, "-c:v", "copy", "-an", o],
+    "mp4",
+    "video/mp4",
+    "muted"
+  )
+);
+
+btnFfTrim.addEventListener("click", () => {
+  const start = Math.max(0, Number(gifStartSec.value) || 0);
+  const dur = Math.max(0.5, Number(gifDurationSec.value) || 5);
+  handleFfmpegAction(
+    (i, o) => ["-ss", String(start), "-i", i, "-t", String(dur), "-c", "copy", o],
+    "mp4",
+    "video/mp4",
+    `trim_${start}s`
+  );
+});
+
+// ==================== 4. 开发者数据格式转换 ====================
 
 const devInput = document.getElementById("devInput");
 const devOutput = document.getElementById("devOutput");

@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildIcoFromPng,
+  buildZipArchive,
+  crc32,
   csvToJson,
   encodeAnimatedGif,
   encodeGifFromRgba,
   encodeWavFromPcm,
   formatBytes,
   jsonToCsv,
+  parsePageRanges,
   replaceExtension,
 } from "../js/codecs.js";
 
@@ -95,4 +98,25 @@ test("formatBytes and replaceExtension handle edge cases", () => {
   assert.equal(formatBytes(1536), "1.50 KB");
   assert.equal(replaceExtension("photo.final.png", "webp"), "photo.final.webp");
   assert.equal(replaceExtension("README", ".jpg"), "README.jpg");
+});
+
+test("crc32 and buildZipArchive create valid multi-file ZIP structure", () => {
+  const hello = new TextEncoder().encode("hello");
+  assert.equal(crc32(hello), 0x3610a686);
+
+  const zip = buildZipArchive([
+    { name: "a.txt", data: hello },
+    { name: "b.txt", data: new TextEncoder().encode("world") },
+  ]);
+  const view = new DataView(zip.buffer);
+  assert.equal(view.getUint32(0, true), 0x04034b50); // Local header PK\x03\x04
+  assert.equal(view.getUint32(zip.length - 22, true), 0x06054b50); // EOCD PK\x05\x06
+  assert.equal(view.getUint16(zip.length - 12, true), 2); // Total entries
+});
+
+test("parsePageRanges parses single pages, ranges, deduplicates, and rejects invalid", () => {
+  assert.deepEqual(parsePageRanges("1-3, 5, 2", 10), [0, 1, 2, 4]);
+  assert.deepEqual(parsePageRanges("", 3), [0, 1, 2]);
+  assert.throws(() => parsePageRanges("0", 5));
+  assert.throws(() => parsePageRanges("8", 5));
 });
