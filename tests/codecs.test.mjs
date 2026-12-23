@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildIcoFromPng,
   csvToJson,
+  encodeGifFromRgba,
   encodeWavFromPcm,
   formatBytes,
   jsonToCsv,
@@ -22,6 +23,25 @@ test("buildIcoFromPng generates valid ICO header wrapping PNG payload", () => {
   assert.equal(view.getUint8(7), 64);
   assert.equal(view.getUint32(14, true), fakePng.length);
   assert.equal(view.getUint32(18, true), 22);
+});
+
+test("encodeGifFromRgba generates valid GIF89a binary with header and trailer", () => {
+  const w = 4;
+  const h = 4;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    rgba[i * 4] = i % 2 === 0 ? 255 : 0;
+    rgba[i * 4 + 1] = 128;
+    rgba[i * 4 + 2] = 64;
+    rgba[i * 4 + 3] = i === 0 ? 0 : 255; // 测试透明像素
+  }
+  const gif = encodeGifFromRgba(rgba, w, h);
+  const view = new DataView(gif.buffer);
+
+  assert.equal(String.fromCharCode(...gif.slice(0, 6)), "GIF89a");
+  assert.equal(view.getUint16(6, true), w);
+  assert.equal(view.getUint16(8, true), h);
+  assert.equal(gif[gif.length - 1], 0x3b); // Trailer
 });
 
 test("encodeWavFromPcm writes valid RIFF/WAVE header and 16-bit PCM samples", () => {

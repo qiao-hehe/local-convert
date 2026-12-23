@@ -34,7 +34,7 @@
     <section class="view active" id="view-image">
       <div class="card">
         <h2 class="card-title">图片格式转换 &amp; 压缩（自动清除 EXIF 隐私）</h2>
-        <p class="card-sub">支持 PNG / JPG / WebP / ICO 图标互转，支持多图批量拖拽或直接按 <code>Ctrl+V</code> 粘贴剪贴板截图。</p>
+        <p class="card-sub">支持 PNG / JPG / WebP / GIF / ICO 图标互转，支持多图批量拖拽或直接按 <code>Ctrl+V</code> 粘贴剪贴板截图。</p>
 
         <div class="dropzone" id="imgDropzone">
           <strong>点击选择图片，或直接拖拽多张图片到这里</strong>
@@ -49,6 +49,7 @@
               <option value="webp">WebP（体积最小，推荐）</option>
               <option value="png">PNG（无损透明）</option>
               <option value="jpeg">JPG / JPEG（兼容性最强）</option>
+              <option value="gif">GIF（支持透明，纯本地编码）</option>
               <option value="ico">ICO（网站/软件图标）</option>
             </select>
           </label>

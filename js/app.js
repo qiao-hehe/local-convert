@@ -8,6 +8,7 @@
 import {
   buildIcoFromPng,
   csvToJson,
+  encodeGifFromRgba,
   encodeWavFromPcm,
   formatBytes,
   jsonToCsv,
@@ -150,6 +151,12 @@ async function convertSingleImage(file, targetFmt, quality, maxWidth) {
     const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
     const icoBytes = buildIcoFromPng(pngBytes, w, h);
     return new Blob([icoBytes], { type: "image/x-icon" });
+  }
+
+  if (targetFmt === "gif") {
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const gifBytes = encodeGifFromRgba(imgData.data, w, h);
+    return new Blob([gifBytes], { type: "image/gif" });
   }
 
   const mime = targetFmt === "jpeg" ? "image/jpeg" : `image/${targetFmt}`;
