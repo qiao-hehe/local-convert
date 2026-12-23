@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LocalConvert — 100% 本地隐私安全的文件格式转换站</title>
+  <meta name="description" content="纯浏览器本地运行的图片、音视频、JSON/CSV/Base64 格式转换工具，文件永不上传服务器。" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">LC</div>
+        <div>
+          <h1>LocalConvert</h1>
+          <p>纯浏览器本地极速转换 · 文件绝不上传服务器</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="pill">● 100% 本地离线处理</span>
+        <button class="icon-btn" id="btnTheme">浅色模式</button>
+        <a class="icon-btn" href="https://github.com/qiao-hehe/local-convert" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="image">图片批量转换</button>
+      <button class="tab-btn" data-tab="media">音视频工具</button>
+      <button class="tab-btn" data-tab="dev">JSON / CSV / Base64</button>
+    </nav>
+
+    <!-- 1. 图片批量转换 -->
+    <section class="view active" id="view-image">
+      <div class="card">
+        <h2 class="card-title">图片格式转换 &amp; 压缩（自动清除 EXIF 隐私）</h2>
+        <p class="card-sub">支持 PNG / JPG / WebP / ICO 图标互转，支持多图批量拖拽或直接按 <code>Ctrl+V</code> 粘贴剪贴板截图。</p>
+
+        <div class="dropzone" id="imgDropzone">
+          <strong>点击选择图片，或直接拖拽多张图片到这里</strong>
+          <span>支持 PNG、JPG、WebP、GIF、BMP、SVG 等浏览器原生格式</span>
+          <input type="file" id="imgInput" accept="image/*" multiple hidden />
+        </div>
+
+        <div class="controls">
+          <label class="field">
+            目标格式
+            <select id="imgFormat">
+              <option value="webp">WebP（体积最小，推荐）</option>
+              <option value="png">PNG（无损透明）</option>
+              <option value="jpeg">JPG / JPEG（兼容性最强）</option>
+              <option value="ico">ICO（网站/软件图标）</option>
+            </select>
+          </label>
+          <label class="field">
+            压缩画质：<span id="imgQualityVal">88%</span>
+            <input type="range" id="imgQuality" min="0.1" max="1" step="0.02" value="0.88" />
+          </label>
+          <label class="field">
+            最大宽度（像素，0 为原尺寸）
+            <input type="number" id="imgMaxWidth" min="0" step="10" value="0" placeholder="0 = 保持原尺寸" />
+          </label>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn" id="btnConvertImgs" disabled>开始批量转换</button>
+          <button class="btn danger" id="btnClearImgs">清空列表</button>
+        </div>
+
+        <div class="file-list" id="imgList"></div>
+      </div>
+    </section>
+
+    <!-- 2. 音视频工具 -->
+    <section class="view" id="view-media">
+      <div class="card">
+        <h2 class="card-title">音视频本地提取与转换</h2>
+        <p class="card-sub">基于浏览器原生 Web Audio 与 MediaRecorder：支持视频/音频提取无损 WAV、视频任意帧高清截图、视频转 WebM。</p>
+
+        <div class="dropzone" id="mediaDropzone">
+          <strong>点击或拖拽视频 / 音频文件到这里</strong>
+          <span>支持 MP4、WebM、MOV、MP3、M4A、OGG、FLAC、WAV 等</span>
+          <input type="file" id="mediaInput" accept="video/*,audio/*" hidden />
+        </div>
+
+        <video id="videoPreview" class="video-preview" controls></video>
+
+        <div class="btn-row">
+          <button class="btn" id="btnExtractWav" disabled>提取 / 转为无损 WAV 音频</button>
+          <button class="btn secondary" id="btnCaptureFrame" disabled>截取当前视频帧（PNG）</button>
+          <button class="btn secondary" id="btnToWebm" disabled>实时转码为 WebM 视频</button>
+        </div>
+
+        <div class="status-log" id="mediaStatus">等待载入媒体文件...</div>
+      </div>
+    </section>
+
+    <!-- 3. 开发者数据格式转换 -->
+    <section class="view" id="view-dev">
+      <div class="card">
+        <h2 class="card-title">结构化数据 &amp; 编码互转</h2>
+        <p class="card-sub">纯本地完成 JSON ⇄ CSV 互转及 UTF-8 ⇄ Base64 编解码，敏感数据不外泄。</p>
+
+        <div class="split-grid">
+          <label class="field">
+            输入内容
+            <textarea id="devInput" rows="10" placeholder='例如：[{"name":"Alice","score":98},{"name":"Bob","score":92}]'></textarea>
+          </label>
+          <label class="field">
+            转换结果
+            <textarea id="devOutput" rows="10" readonly placeholder="转换结果将显示在这里..."></textarea>
+          </label>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn" id="btnJsonToCsv">JSON → CSV</button>
+          <button class="btn secondary" id="btnCsvToJson">CSV → JSON</button>
+          <button class="btn secondary" id="btnToBase64">编码 Base64</button>
+          <button class="btn secondary" id="btnFromBase64">解码 Base64</button>
+          <button class="btn secondary" id="btnCopyDevOut">复制结果</button>
+        </div>
+
+        <div class="status-log" id="devStatus">就绪。</div>
+      </div>
+    </section>
+
+    <footer>
+      Open Source under MIT License · Powered by GitHub Pages ·
+      <a href="https://github.com/qiao-hehe/local-convert" target="_blank" rel="noopener">qiao-hehe/local-convert</a>
+    </footer>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

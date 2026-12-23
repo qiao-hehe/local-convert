@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="380" viewBox="0 0 1280 380" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1280" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#090E1A"/>
+      <stop offset="50%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#091D20"/>
+    </linearGradient>
+    <radialGradient id="g1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(210 190) rotate(22) scale(260 210)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1080 100) rotate(-18) scale(340 220)">
+      <stop offset="0%" stop-color="#3DDC84" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#3DDC84" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="titleGrad" x1="364" y1="120" x2="960" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#86EFAC"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#94A3B8" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+    <clipPath id="clip">
+      <rect width="1280" height="380" rx="24"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#clip)">
+    <rect width="1280" height="380" fill="url(#bg)"/>
+    <rect width="1280" height="380" fill="url(#grid)"/>
+    <rect width="1280" height="380" fill="url(#g1)"/>
+    <rect width="1280" height="380" fill="url(#g2)"/>
+
+    <!-- Left Convert Arrows Emblem -->
+    <rect x="96" y="84" width="212" height="212" rx="44" fill="#111C30" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="2"/>
+    <path d="M 148 164 H 246 L 222 140" stroke="#38BDF8" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path d="M 256 216 H 158 L 182 240" stroke="#3DDC84" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+
+    <!-- Eyebrow -->
+    <rect x="364" y="84" width="390" height="28" rx="14" fill="#3DDC84" fill-opacity="0.14" stroke="#3DDC84" stroke-opacity="0.38" stroke-width="1"/>
+    <circle cx="382" cy="98" r="4" fill="#3DDC84"/>
+    <text x="396" y="103" fill="#86EFAC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" letter-spacing="1">100% LOCAL IN-BROWSER · ZERO UPLOAD · FREE</text>
+
+    <!-- Title -->
+    <text x="364" y="178" fill="url(#titleGrad)" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="64" font-weight="800" letter-spacing="-1.2">LocalConvert</text>
+
+    <!-- Subtitle -->
+    <text x="366" y="218" fill="#CBD5E1" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="22" font-weight="400">Privacy-First Image, Audio, Video &amp; Data Converter Powered by Browser APIs</text>
+
+    <!-- Feature Pills -->
+    <g font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif" font-size="14" font-weight="600">
+      <rect x="364" y="254" width="184" height="36" rx="18" fill="#1E293B" stroke="#334155" stroke-width="1.2"/>
+      <text x="456" y="277" text-anchor="middle" fill="#86EFAC">PNG / JPG / WebP / ICO</text>
+
+      <rect x="562" y="254" width="166" height="36" rx="18" fill="#1E293B" stroke="#334155" stroke-width="1.2"/>
+      <text x="645" y="277" text-anchor="middle" fill="#7DD3FC">WAV / WebM / Frame</text>
+
+      <rect x="742" y="254" width="176" height="36" rx="18" fill="#1E293B" stroke="#334155" stroke-width="1.2"/>
+      <text x="830" y="277" text-anchor="middle" fill="#FDE68A">JSON / CSV / Base64</text>
+
+      <rect x="932" y="254" width="144" height="36" rx="18" fill="#1E293B" stroke="#334155" stroke-width="1.2"/>
+      <text x="1004" y="277" text-anchor="middle" fill="#E2E8F0">Zero Server</text>
+    </g>
+
+    <rect x="1" y="1" width="1278" height="378" rx="23" stroke="#94A3B8" stroke-opacity="0.18" stroke-width="2"/>
+  </g>
+</svg>
