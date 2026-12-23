@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildIcoFromPng,
   csvToJson,
+  encodeAnimatedGif,
   encodeGifFromRgba,
   encodeWavFromPcm,
   formatBytes,
@@ -42,6 +43,23 @@ test("encodeGifFromRgba generates valid GIF89a binary with header and trailer", 
   assert.equal(view.getUint16(6, true), w);
   assert.equal(view.getUint16(8, true), h);
   assert.equal(gif[gif.length - 1], 0x3b); // Trailer
+});
+
+test("encodeAnimatedGif embeds NETSCAPE2.0 loop extension and multiple frames", () => {
+  const f1 = new Uint8ClampedArray(2 * 2 * 4).fill(255);
+  const f2 = new Uint8ClampedArray(2 * 2 * 4);
+  for (let i = 0; i < 4; i++) {
+    f2[i * 4] = 20;
+    f2[i * 4 + 1] = 200;
+    f2[i * 4 + 2] = 120;
+    f2[i * 4 + 3] = 255;
+  }
+  const gif = encodeAnimatedGif([f1, f2], 2, 2, 100);
+  const latin1 = Buffer.from(gif).toString("latin1");
+
+  assert.equal(latin1.startsWith("GIF89a"), true);
+  assert.equal(latin1.includes("NETSCAPE2.0"), true);
+  assert.equal(gif[gif.length - 1], 0x3b);
 });
 
 test("encodeWavFromPcm writes valid RIFF/WAVE header and 16-bit PCM samples", () => {

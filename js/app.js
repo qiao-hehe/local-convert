@@ -8,6 +8,7 @@
 import {
   buildIcoFromPng,
   csvToJson,
+  encodeAnimatedGif,
   encodeGifFromRgba,
   encodeWavFromPcm,
   formatBytes,
@@ -225,9 +226,14 @@ const mediaDrop = document.getElementById("mediaDropzone");
 const mediaInput = document.getElementById("mediaInput");
 const videoPreview = document.getElementById("videoPreview");
 const mediaStatus = document.getElementById("mediaStatus");
+const btnVideoToGif = document.getElementById("btnVideoToGif");
 const btnExtractWav = document.getElementById("btnExtractWav");
 const btnCaptureFrame = document.getElementById("btnCaptureFrame");
 const btnToWebm = document.getElementById("btnToWebm");
+const gifStartSec = document.getElementById("gifStartSec");
+const gifDurationSec = document.getElementById("gifDurationSec");
+const gifFps = document.getElementById("gifFps");
+const gifWidth = document.getElementById("gifWidth");
 
 function loadMediaFile(file) {
   if (!file) return;
@@ -238,11 +244,80 @@ function loadMediaFile(file) {
   const isVideo = file.type.startsWith("video/");
   videoPreview.src = currentMediaUrl;
   videoPreview.style.display = "block";
+  btnVideoToGif.disabled = !isVideo;
   btnExtractWav.disabled = false;
   btnCaptureFrame.disabled = !isVideo;
   btnToWebm.disabled = !isVideo;
   mediaStatus.textContent = `已加载：${file.name} (${formatBytes(file.size)})`;
 }
+
+function seekVideoTo(video, timeSec) {
+  return new Promise((resolve, reject) => {
+    const onSeeked = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error("视频定位帧失败"));
+    };
+    const cleanup = () => {
+      video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("error", onError);
+    };
+    video.addEventListener("seeked", onSeeked, { once: true });
+    video.addEventListener("error", onError, { once: true });
+    video.currentTime = timeSec;
+  });
+}
+
+btnVideoToGif.addEventListener("click", async () => {
+  if (!currentMediaFile || !videoPreview.videoWidth || !videoPreview.duration) {
+    mediaStatus.textContent = "请先等视频加载完成再转换。";
+    return;
+  }
+
+  const start = Math.max(0, Number(gifStartSec.value) || 0);
+  const maxDur = Math.max(0.2, videoPreview.duration - start);
+  const duration = Math.min(maxDur, Math.max(0.5, Number(gifDurationSec.value) || 5));
+  const fps = Math.max(1, Math.min(20, Number(gifFps.value) || 10));
+  const targetW = Math.min(videoPreview.videoWidth, Number(gifWidth.value) || 480);
+  const targetH = Math.max(1, Math.round((videoPreview.videoHeight * targetW) / videoPreview.videoWidth));
+  const totalFrames = Math.max(1, Math.floor(duration * fps));
+  const delayMs = Math.round(1000 / fps);
+
+  btnVideoToGif.disabled = true;
+  videoPreview.pause();
+
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const frames = [];
+
+    for (let i = 0; i < totalFrames; i++) {
+      const t = Math.min(videoPreview.duration - 0.02, start + i / fps);
+      mediaStatus.textContent = `正在抽取第 ${i + 1} / ${totalFrames} 帧（${targetW}x${targetH} @ ${fps}fps）...`;
+      await seekVideoTo(videoPreview, t);
+      ctx.drawImage(videoPreview, 0, 0, targetW, targetH);
+      frames.push(new Uint8ClampedArray(ctx.getImageData(0, 0, targetW, targetH).data));
+    }
+
+    mediaStatus.textContent = `抽帧完成，正在本地编码 ${frames.length} 帧动态 GIF...`;
+    await new Promise((r) => setTimeout(r, 20));
+
+    const gifBytes = encodeAnimatedGif(frames, targetW, targetH, delayMs);
+    const blob = new Blob([gifBytes], { type: "image/gif" });
+    const outName = replaceExtension(currentMediaFile.name, "gif");
+    downloadBlob(blob, outName);
+    mediaStatus.textContent = `动态 GIF 导出成功：${outName} (${formatBytes(blob.size)}，${frames.length} 帧，${targetW}x${targetH})`;
+  } catch (err) {
+    mediaStatus.textContent = `转换失败：${err.message}`;
+  } finally {
+    btnVideoToGif.disabled = false;
+  }
+});
 
 mediaDrop.addEventListener("click", () => mediaInput.click());
 mediaInput.addEventListener("change", (e) => loadMediaFile(e.target.files[0]));

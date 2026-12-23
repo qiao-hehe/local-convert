@@ -39,16 +39,31 @@ export function buildIcoFromPng(pngBytes, width, height) {
 }
 
 /**
- * 将 RGBA 像素数组编码为标准 GIF89a 文件（支持透明通道与 Floyd-Steinberg 抖动）。
- * 零外部依赖，使用 255 色 RGB(3-3-2) 调色板 + 索引 255 透明色 + 标准可变长 LZW 压缩。
+ * 将单帧 RGBA 像素数组编码为标准 GIF89a 静态图（支持透明通道与 Floyd-Steinberg 抖动）。
  * @param {Uint8ClampedArray | Uint8Array} rgba - 长度为 width * height * 4 的像素数据
  * @param {number} width - 图像宽度（1 ~ 65535）
  * @param {number} height - 图像高度（1 ~ 65535）
  * @returns {Uint8Array} 标准 GIF89a 字节流
  */
 export function encodeGifFromRgba(rgba, width, height) {
-  if (width <= 0 || height <= 0 || rgba.length < width * height * 4) {
-    throw new Error("无效的图像尺寸或 RGBA 像素数据");
+  return encodeAnimatedGif([rgba], width, height, 0);
+}
+
+/**
+ * 将多帧 RGBA 像素数组编码为标准 GIF89a 动态图（无限循环，支持透明与抖动）。
+ * 零外部依赖，适用于视频抽帧转动态 GIF 或多图合成动图。
+ * @param {(Uint8ClampedArray | Uint8Array)[]} frames - 帧数组，每帧长度为 width * height * 4
+ * @param {number} width - 图像宽度（1 ~ 65535）
+ * @param {number} height - 图像高度（1 ~ 65535）
+ * @param {number} delayMs - 每帧间隔毫秒数（如 100ms 对应 10fps）
+ * @returns {Uint8Array} 标准 GIF89a 字节流
+ */
+export function encodeAnimatedGif(frames, width, height, delayMs = 100) {
+  if (!Array.isArray(frames) || frames.length === 0) {
+    throw new Error("至少需要 1 帧图像数据");
+  }
+  if (width <= 0 || height <= 0) {
+    throw new Error("无效的图像尺寸");
   }
 
   // 构建 256 色全局调色板：0..254 为 3-3-2 RGB 映射，255 保留为透明色
@@ -62,66 +77,7 @@ export function encodeGifFromRgba(rgba, width, height) {
     palette[i * 3 + 2] = Math.round((b2 * 255) / 3);
   }
   const transparentIdx = 255;
-
-  // 量化像素并应用轻量 Floyd-Steinberg 误差扩散抖动
-  const pixelCount = width * height;
-  const work = new Float32Array(pixelCount * 3);
-  const alphaMask = new Uint8Array(pixelCount);
-  let hasTransparency = false;
-
-  for (let p = 0; p < pixelCount; p++) {
-    const o = p * 4;
-    if (rgba[o + 3] < 128) {
-      alphaMask[p] = 1;
-      hasTransparency = true;
-    } else {
-      work[p * 3] = rgba[o];
-      work[p * 3 + 1] = rgba[o + 1];
-      work[p * 3 + 2] = rgba[o + 2];
-    }
-  }
-
-  const indices = new Uint8Array(pixelCount);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const p = y * width + x;
-      if (alphaMask[p]) {
-        indices[p] = transparentIdx;
-        continue;
-      }
-      const r = Math.max(0, Math.min(255, work[p * 3]));
-      const g = Math.max(0, Math.min(255, work[p * 3 + 1]));
-      const b = Math.max(0, Math.min(255, work[p * 3 + 2]));
-
-      const r3 = Math.round((r * 7) / 255);
-      const g3 = Math.round((g * 7) / 255);
-      const b2 = Math.round((b * 3) / 255);
-      let idx = (r3 << 5) | (g3 << 2) | b2;
-      if (idx === transparentIdx) idx = 254;
-      indices[p] = idx;
-
-      const er = r - palette[idx * 3];
-      const eg = g - palette[idx * 3 + 1];
-      const eb = b - palette[idx * 3 + 2];
-
-      const spread = (nx, ny, factor) => {
-        if (nx >= 0 && nx < width && ny < height) {
-          const np = ny * width + nx;
-          if (!alphaMask[np]) {
-            work[np * 3] += er * factor;
-            work[np * 3 + 1] += eg * factor;
-            work[np * 3 + 2] += eb * factor;
-          }
-        }
-      };
-      spread(x + 1, y, 7 / 16);
-      spread(x - 1, y + 1, 3 / 16);
-      spread(x, y + 1, 5 / 16);
-      spread(x + 1, y + 1, 1 / 16);
-    }
-  }
-
-  const lzwData = lzwEncodeGif(indices, 8);
+  const delayCs = frames.length > 1 ? Math.max(2, Math.round(delayMs / 10)) : 0;
 
   const out = [];
   const pushStr = (s) => {
@@ -135,41 +91,106 @@ export function encodeGifFromRgba(rgba, width, height) {
   pushStr("GIF89a");
   pushU16(width);
   pushU16(height);
-  out.push(0xf7, 0x00, 0x00); // 全局调色板 256 色 (bit7=1, size=7)
+  out.push(0xf7, 0x00, 0x00);
 
   // Global Color Table (768 bytes)
   for (let i = 0; i < palette.length; i++) out.push(palette[i]);
 
-  // Graphic Control Extension（声明透明索引）
-  out.push(
-    0x21,
-    0xf9,
-    0x04,
-    hasTransparency ? 0x01 : 0x00,
-    0x00,
-    0x00,
-    transparentIdx,
-    0x00
-  );
-
-  // Image Descriptor
-  out.push(0x2c);
-  pushU16(0);
-  pushU16(0);
-  pushU16(width);
-  pushU16(height);
-  out.push(0x00); // 无局部调色板、非交错
-
-  // Image Data (LZW min code size + 255-byte sub-blocks)
-  out.push(8);
-  for (let offset = 0; offset < lzwData.length; offset += 255) {
-    const chunkLen = Math.min(255, lzwData.length - offset);
-    out.push(chunkLen);
-    for (let j = 0; j < chunkLen; j++) out.push(lzwData[offset + j]);
+  // 多帧时写入 NETSCAPE2.0 无限循环扩展块
+  if (frames.length > 1) {
+    out.push(0x21, 0xff, 0x0b);
+    pushStr("NETSCAPE2.0");
+    out.push(0x03, 0x01, 0x00, 0x00, 0x00);
   }
-  out.push(0x00); // Block Terminator
-  out.push(0x3b); // GIF Trailer
 
+  const pixelCount = width * height;
+  for (const rgba of frames) {
+    if (!rgba || rgba.length < pixelCount * 4) {
+      throw new Error("无效的 RGBA 帧像素数据");
+    }
+
+    const work = new Float32Array(pixelCount * 3);
+    const alphaMask = new Uint8Array(pixelCount);
+    let hasTransparency = false;
+
+    for (let p = 0; p < pixelCount; p++) {
+      const o = p * 4;
+      if (rgba[o + 3] < 128) {
+        alphaMask[p] = 1;
+        hasTransparency = true;
+      } else {
+        work[p * 3] = rgba[o];
+        work[p * 3 + 1] = rgba[o + 1];
+        work[p * 3 + 2] = rgba[o + 2];
+      }
+    }
+
+    const indices = new Uint8Array(pixelCount);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const p = y * width + x;
+        if (alphaMask[p]) {
+          indices[p] = transparentIdx;
+          continue;
+        }
+        const r = Math.max(0, Math.min(255, work[p * 3]));
+        const g = Math.max(0, Math.min(255, work[p * 3 + 1]));
+        const b = Math.max(0, Math.min(255, work[p * 3 + 2]));
+
+        const r3 = Math.round((r * 7) / 255);
+        const g3 = Math.round((g * 7) / 255);
+        const b2 = Math.round((b * 3) / 255);
+        let idx = (r3 << 5) | (g3 << 2) | b2;
+        if (idx === transparentIdx) idx = 254;
+        indices[p] = idx;
+
+        const er = r - palette[idx * 3];
+        const eg = g - palette[idx * 3 + 1];
+        const eb = b - palette[idx * 3 + 2];
+
+        const spread = (nx, ny, factor) => {
+          if (nx >= 0 && nx < width && ny < height) {
+            const np = ny * width + nx;
+            if (!alphaMask[np]) {
+              work[np * 3] += er * factor;
+              work[np * 3 + 1] += eg * factor;
+              work[np * 3 + 2] += eb * factor;
+            }
+          }
+        };
+        spread(x + 1, y, 7 / 16);
+        spread(x - 1, y + 1, 3 / 16);
+        spread(x, y + 1, 5 / 16);
+        spread(x + 1, y + 1, 1 / 16);
+      }
+    }
+
+    const lzwData = lzwEncodeGif(indices, 8);
+
+    // Graphic Control Extension（帧延迟 + 透明索引）
+    out.push(0x21, 0xf9, 0x04, hasTransparency ? 0x01 : 0x00);
+    pushU16(delayCs);
+    out.push(transparentIdx, 0x00);
+
+    // Image Descriptor
+    out.push(0x2c);
+    pushU16(0);
+    pushU16(0);
+    pushU16(width);
+    pushU16(height);
+    out.push(0x00);
+
+    // Image Data
+    out.push(8);
+    for (let offset = 0; offset < lzwData.length; offset += 255) {
+      const chunkLen = Math.min(255, lzwData.length - offset);
+      out.push(chunkLen);
+      for (let j = 0; j < chunkLen; j++) out.push(lzwData[offset + j]);
+    }
+    out.push(0x00);
+  }
+
+  out.push(0x3b); // GIF Trailer
   return new Uint8Array(out);
 }
 
